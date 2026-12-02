@@ -134,21 +134,54 @@ def log_source_run(source: str, listings_found: int, listings_new: int, error: s
     ).execute()
 
 
+# Rows carry `raw` + `description` (~13 KB each); one 600-row response (~8 MB) got truncated on the GHA runner.
+_PAGE_SIZE = 200
+
+
 def list_pipeline_listings_legacy(statuses: list[ListingStatus], limit: int = 100) -> list[dict[str, Any]]:
-    """Listings in any of the given statuses, ordered by score desc (nulls last)."""
+    """Listings in any of the given statuses, ordered by score desc (nulls last), then id.
+
+    Fetched in pages of `_PAGE_SIZE` rows. Pages are separate queries, so a row whose
+    status or score changes mid-read can be skipped or repeated; the next run picks it up.
+
+    Args:
+        statuses: Listing statuses to include; empty returns [] without a query.
+        limit: Maximum number of rows to return.
+
+    Returns:
+        Listing rows as dicts.
+
+    Raises:
+        RuntimeError: A page body was not a JSON list (e.g. a truncated response).
+    """
     if not statuses:
         return []
     status_values = [s.value for s in statuses]
-    res = (
-        _client()
-        .table("listings")
-        .select("*")
-        .in_("status", status_values)
-        .order("score", desc=True, nullsfirst=False)
-        .limit(limit)
-        .execute()
-    )
-    return cast(list[dict[str, Any]], res.data)
+    rows: list[dict[str, Any]] = []
+    while len(rows) < limit:
+        start = len(rows)
+        end = min(start + _PAGE_SIZE, limit) - 1
+        res = (
+            _client()
+            .table("listings")
+            .select("*")
+            .in_("status", status_values)
+            .order("score", desc=True, nullsfirst=False)
+            .order("id")
+            .range(start, end)
+            .execute()
+        )
+        # postgrest-py returns the raw body as a str when it isn't valid JSON (a response cut off mid-stream).
+        if not isinstance(res.data, list):
+            raise RuntimeError(
+                f"listings query (statuses={status_values}, rows {start}-{end}) returned an unparseable body "
+                f"starting {str(res.data)[:80]!r}; the response was likely truncated, re-run the job"
+            )
+        page = cast(list[dict[str, Any]], res.data)
+        rows.extend(page)
+        if len(page) < end - start + 1:
+            break
+    return rows
 
 
 PIPELINE_STATUSES = ("scored", "drafted")  # what the dashboard lists
