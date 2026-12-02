@@ -60,6 +60,7 @@ def test_list_pipeline_listings_legacy_filters_in_and_orders_and_limits(mock_cli
     mock_client.return_value.table.assert_called_with("listings")
     chain.select.return_value.in_.assert_called_with("status", ["scored", "drafted"])
     chain.select.return_value.in_.return_value.order.assert_called_with("score", desc=True, nullsfirst=False)
+    chain.select.return_value.in_.return_value.order.return_value.order.assert_called_with("id")
     range_.assert_called_once_with(0, 49)
 
 

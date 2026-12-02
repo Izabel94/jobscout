@@ -139,7 +139,21 @@ _PAGE_SIZE = 200
 
 
 def list_pipeline_listings_legacy(statuses: list[ListingStatus], limit: int = 100) -> list[dict[str, Any]]:
-    """Listings in any of the given statuses, ordered by score desc (nulls last)."""
+    """Listings in any of the given statuses, ordered by score desc (nulls last), then id.
+
+    Fetched in pages of `_PAGE_SIZE` rows. Pages are separate queries, so a row whose
+    status or score changes mid-read can be skipped or repeated; the next run picks it up.
+
+    Args:
+        statuses: Listing statuses to include; empty returns [] without a query.
+        limit: Maximum number of rows to return.
+
+    Returns:
+        Listing rows as dicts.
+
+    Raises:
+        RuntimeError: A page body was not a JSON list (e.g. a truncated response).
+    """
     if not statuses:
         return []
     status_values = [s.value for s in statuses]
