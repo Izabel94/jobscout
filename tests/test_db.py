@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from jobscout.db import (
     claim_one_pending_apply_request,
     get_latest_draft_for_listing,
@@ -43,17 +45,52 @@ def test_list_unscored_new_listings_filters_status_and_null_score(mock_client):
     chain.select.return_value.eq.return_value.is_.assert_called_with("score", "null")
 
 
+def _legacy_range_mock(mock_client):
+    chain = mock_client.return_value.table.return_value
+    ordered = chain.select.return_value.in_.return_value.order.return_value.order.return_value
+    return chain, ordered.range
+
+
 @patch("jobscout.db._client")
 def test_list_pipeline_listings_legacy_filters_in_and_orders_and_limits(mock_client):
-    chain = mock_client.return_value.table.return_value
-    in_chain = chain.select.return_value.in_.return_value.order.return_value.limit.return_value
-    in_chain.execute.return_value.data = [{"id": "u3", "status": "scored", "score": 80}]
+    chain, range_ = _legacy_range_mock(mock_client)
+    range_.return_value.execute.return_value.data = [{"id": "u3", "status": "scored", "score": 80}]
     out = list_pipeline_listings_legacy([ListingStatus.SCORED, ListingStatus.DRAFTED], limit=50)
     assert out == [{"id": "u3", "status": "scored", "score": 80}]
     mock_client.return_value.table.assert_called_with("listings")
     chain.select.return_value.in_.assert_called_with("status", ["scored", "drafted"])
     chain.select.return_value.in_.return_value.order.assert_called_with("score", desc=True, nullsfirst=False)
-    chain.select.return_value.in_.return_value.order.return_value.limit.assert_called_with(50)
+    range_.assert_called_once_with(0, 49)
+
+
+@patch("jobscout.db._client")
+def test_list_pipeline_listings_legacy_pages_until_short_page(mock_client):
+    _, range_ = _legacy_range_mock(mock_client)
+    pages = [[{"id": f"a{i}"} for i in range(200)], [{"id": f"b{i}"} for i in range(200)], [{"id": "c0"}]]
+    range_.return_value.execute.side_effect = [MagicMock(data=p) for p in pages]
+    out = list_pipeline_listings_legacy([ListingStatus.NEW], limit=10_000)
+    assert len(out) == 401
+    assert [c.args for c in range_.call_args_list] == [(0, 199), (200, 399), (400, 599)]
+
+
+@patch("jobscout.db._client")
+def test_list_pipeline_listings_legacy_stops_at_limit(mock_client):
+    _, range_ = _legacy_range_mock(mock_client)
+    range_.return_value.execute.side_effect = [
+        MagicMock(data=[{"id": f"a{i}"} for i in range(200)]),
+        MagicMock(data=[{"id": f"b{i}"} for i in range(50)]),
+    ]
+    out = list_pipeline_listings_legacy([ListingStatus.NEW], limit=250)
+    assert len(out) == 250
+    assert [c.args for c in range_.call_args_list] == [(0, 199), (200, 249)]
+
+
+@patch("jobscout.db._client")
+def test_list_pipeline_listings_legacy_raises_on_truncated_body(mock_client):
+    _, range_ = _legacy_range_mock(mock_client)
+    range_.return_value.execute.return_value.data = '[{"id": "u1", "description": "cut off mid-str'
+    with pytest.raises(RuntimeError, match="truncated"):
+        list_pipeline_listings_legacy([ListingStatus.NEW], limit=10_000)
 
 
 @patch("jobscout.db._client")
