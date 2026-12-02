@@ -77,7 +77,9 @@ def main() -> None:
     ap.add_argument("--limit", type=int)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
-    for source_adapter in _sources_to_run(args.only):
+    sources = _sources_to_run(args.only)
+    failed: list[str] = []
+    for source_adapter in sources:
         name = source_adapter.source.value  # type: ignore[attr-defined]
         log.info("running source: %s", name)
         new_count = 0
@@ -95,8 +97,12 @@ def main() -> None:
                 log_source_run(name, len(listings), new_count)
         except Exception as exc:
             log.error("source %s failed: %s", name, traceback.format_exc())
+            failed.append(f"{name}: {exc}")
             if not args.dry_run:
                 log_source_run(name, 0, 0, error=str(exc))
+    # One source failing (e.g. a LinkedIn 429) is routine; all failing means discovery is broken.
+    if sources and len(failed) == len(sources):
+        raise SystemExit(f"every discover source failed: {'; '.join(failed)}")
 
 
 if __name__ == "__main__":

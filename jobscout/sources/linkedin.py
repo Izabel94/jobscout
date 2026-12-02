@@ -87,6 +87,7 @@ class LinkedInSource(SourceAdapter):
 
     def discover(self) -> list[Listing]:
         out: list[Listing] = []
+        errors: list[str] = []
         for term in self.search_terms:
             df = _scrape(
                 site_name=["linkedin"],
@@ -94,10 +95,11 @@ class LinkedInSource(SourceAdapter):
                 location=self.location,
                 results_wanted=self.policy.max_results_per_run or 15,
                 hours_old=72,
-                job_type="fulltime",
-                linkedin_fetch_description=True,
+                fetch_description=True,
                 description_format="html",
             )
+            # jobspy reports blocked/failed searches in df.attrs instead of raising.
+            errors.extend(f"{term!r}: {e}" for e in df.attrs.get("errors", {}).values())
             for _, row in df.iterrows():
                 d: dict[str, Any] = row.to_dict()
                 description = html_to_markdown(d.get("description"))
@@ -128,4 +130,6 @@ class LinkedInSource(SourceAdapter):
                     )
                 )
             self.sleep_jitter(3.0)
+        if not out and errors:
+            raise RuntimeError(f"linkedin: no listings, searches failed: {'; '.join(errors)}")
         return out

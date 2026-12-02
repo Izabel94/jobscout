@@ -53,6 +53,7 @@ class IndeedSource(SourceAdapter):
 
     def discover(self) -> list[Listing]:
         out: list[Listing] = []
+        errors: list[str] = []
         for term in self.search_terms:
             df = _scrape(
                 site_name=["indeed"],
@@ -63,6 +64,8 @@ class IndeedSource(SourceAdapter):
                 hours_old=72,
                 description_format="html",
             )
+            # jobspy reports blocked/failed searches in df.attrs instead of raising.
+            errors.extend(f"{term!r}: {e}" for e in df.attrs.get("errors", {}).values())
             for _, row in df.iterrows():
                 d: dict[str, Any] = row.to_dict()
                 description = html_to_markdown(d.get("description"))
@@ -92,4 +95,6 @@ class IndeedSource(SourceAdapter):
                     )
                 )
             self.sleep_jitter(3.0)
+        if not out and errors:
+            raise RuntimeError(f"indeed: no listings, searches failed: {'; '.join(errors)}")
         return out

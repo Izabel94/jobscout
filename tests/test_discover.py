@@ -47,3 +47,37 @@ def test_derive_search_terms_uses_skills_when_keywords_thin(monkeypatch) -> None
     terms = disc._derive_search_terms()
     # Should pair tokens with the role from headline ("Scientist")
     assert any("Scientist" in t for t in terms)
+
+
+class _Src:
+    def __init__(self, name: str, error: Exception | None) -> None:
+        from jobscout.models import Source
+
+        self.source = Source(name)
+        self._error = error
+
+    def discover(self) -> list[object]:
+        if self._error:
+            raise self._error
+        return []
+
+
+def _run_main(monkeypatch, sources: list[_Src]) -> None:
+    from jobscout import discover as disc
+
+    monkeypatch.setattr(disc, "_sources_to_run", lambda only: sources)
+    monkeypatch.setattr(disc, "log_source_run", lambda *a, **k: None)
+    monkeypatch.setattr("sys.argv", ["discover"])
+    disc.main()
+
+
+def test_main_exits_nonzero_when_every_source_fails(monkeypatch) -> None:
+    import pytest
+
+    err = TypeError("scrape_jobs() got an unexpected keyword argument 'hours_old'")
+    with pytest.raises(SystemExit, match="every discover source failed.*hours_old"):
+        _run_main(monkeypatch, [_Src("linkedin", err), _Src("indeed", err)])
+
+
+def test_main_succeeds_when_one_source_still_works(monkeypatch) -> None:
+    _run_main(monkeypatch, [_Src("linkedin", RuntimeError("429")), _Src("indeed", None)])

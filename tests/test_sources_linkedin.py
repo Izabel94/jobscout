@@ -99,3 +99,18 @@ def test_linkedin_source_attaches_evidence_strings(monkeypatch):
     # At least some have arrangement_evidence (hybrid/remote classifications)
     with_evidence = [listing for listing in listings if listing.arrangement_evidence]
     assert len(with_evidence) > 0
+
+
+def test_linkedin_source_raises_when_every_search_is_blocked(monkeypatch):
+    from jobscout.sources import linkedin as li_mod
+
+    def _blocked(**_):
+        df = pd.DataFrame()
+        df.attrs = {"errors": {"linkedin": "response status code 429"}}
+        return df
+
+    monkeypatch.setattr(li_mod, "_scrape", _blocked)
+    monkeypatch.setattr(li_mod.LinkedInSource, "sleep_jitter", lambda self, s: None)
+    src = li_mod.LinkedInSource(search_terms=["a", "b"], location="Hamburg")
+    with pytest.raises(RuntimeError, match="linkedin: no listings.*429"):
+        src.discover()
